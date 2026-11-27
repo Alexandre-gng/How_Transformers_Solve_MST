@@ -3,12 +3,19 @@ import json
 import os
 import platform
 import random
+import subprocess
+import sys
+import time
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 from pathlib import Path
 
 import mlflow
 import numpy as np
 import torch
 import torch.nn as nn
+import mlflow
 from mlflow.models import ModelSignature
 from mlflow.types.schema import Schema, TensorSpec
 
@@ -22,6 +29,9 @@ from transformer.TrainPrefixLM import (
 
 
 ROOT = Path(__file__).resolve().parent.parent
+
+_MLFLOW_SERVER_PROCESS = None
+_MLFLOW_TUNNEL = None
 
 
 def _sha256(path):
@@ -41,6 +51,99 @@ def _resolve_device(requested):
     return device
 
 
+def _start_colab_mlflow_tunnel():
+    global _MLFLOW_SERVER_PROCESS, _MLFLOW_TUNNEL
+
+    if _MLFLOW_SERVER_PROCESS is not None and _MLFLOW_SERVER_PROCESS.poll() is None:
+        return "http://127.0.0.1:5000", _MLFLOW_TUNNEL.public_url
+
+    ngrok_token = os.environ.get("NGROK_AUTHTOKEN")
+    if not ngrok_token:
+        raise ValueError(
+            "Set NGROK_AUTHTOKEN in the Colab secrets or environment to enable "
+            "MLflow tunneling."
+        )
+    tunnel_auth = os.environ.get("MLFLOW_TUNNEL_AUTH")
+    auth_user, auth_separator, auth_password = (tunnel_auth or "").partition(":")
+    if not auth_separator or not auth_user or not auth_password:
+        raise ValueError(
+            "Set MLFLOW_TUNNEL_AUTH as 'username:password' to protect the "
+            "public MLflow tunnel."
+        )
+
+    from pyngrok import ngrok
+
+    tracking_dir = ROOT / "mlruns" / "colab"
+    tracking_dir.mkdir(parents=True, exist_ok=True)
+    tracking_uri = "http://127.0.0.1:5000"
+    backend_store_uri = f"sqlite:///{(tracking_dir / 'mlflow.db').as_posix()}"
+    artifacts_uri = (tracking_dir / "artifacts").resolve().as_uri()
+    try:
+        ngrok.set_auth_token(ngrok_token)
+        _MLFLOW_TUNNEL = ngrok.connect("5000", auth=tunnel_auth)
+    except Exception as error:
+        raise RuntimeError("Could not create the authenticated MLflow tunnel.") from error
+
+    allowed_hosts = ",".join(
+        (
+            "127.0.0.1:5000",
+            "localhost:5000",
+            urlsplit(_MLFLOW_TUNNEL.public_url).netloc,
+        )
+    )
+    try:
+        _MLFLOW_SERVER_PROCESS = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "mlflow",
+                "server",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "5000",
+                "--workers",
+                "1",
+                "--backend-store-uri",
+                backend_store_uri,
+                "--artifacts-destination",
+                artifacts_uri,
+                "--allowed-hosts",
+                allowed_hosts,
+            ]
+        )
+
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if _MLFLOW_SERVER_PROCESS.poll() is not None:
+                raise RuntimeError(
+                    "The MLflow tracking server exited before becoming ready "
+                    f"(exit code {_MLFLOW_SERVER_PROCESS.returncode})."
+                )
+            try:
+                with urlopen(f"{tracking_uri}/health", timeout=1):
+                    break
+            except (URLError, TimeoutError):
+                time.sleep(1)
+        else:
+            raise TimeoutError("The MLflow tracking server did not become ready.")
+    except Exception:
+        if (
+            _MLFLOW_SERVER_PROCESS is not None
+            and _MLFLOW_SERVER_PROCESS.poll() is None
+        ):
+            _MLFLOW_SERVER_PROCESS.terminate()
+            _MLFLOW_SERVER_PROCESS.wait()
+        _MLFLOW_SERVER_PROCESS = None
+        ngrok.disconnect(_MLFLOW_TUNNEL.public_url)
+        _MLFLOW_TUNNEL = None
+        raise
+
+    print(f"MLflow UI (open this URL locally): {_MLFLOW_TUNNEL.public_url}")
+    print(f"MLflow tracking URI (inside Colab): {tracking_uri}")
+    return tracking_uri, _MLFLOW_TUNNEL.public_url
+
+
 def run_training(overrides=None):
     resume_from = os.environ.get("RESUME_FROM")
     default_checkpoint_dir = (
@@ -49,8 +152,8 @@ def run_training(overrides=None):
         else ROOT / "models" / "mst_prefixlm"
     )
     params = {
-        "d_model": 256, # 256
-        "n_heads": 2,
+        "d_model": 128, # 256
+        "n_heads": 4,
         "n_layers": 2, 
         "max_len": 128,
         "ffn_dim": 512, # 1024
@@ -62,10 +165,12 @@ def run_training(overrides=None):
         "n_train": 100000, # 100000
         "n_test": 20000, # 20000
         "n_val": 2500, # 2500
+        "k_msts": 3, # 3
+        "isColabPro": False,
         "num_workers": None,
         "checkpoint_artifact_every": 10,
         "generation_eval_every": 5,
-        "generation_eval_samples": 128,
+        "generation_eval_samples": 128, 
         "interpretability_capture_every": 10, # Capture activations every N epochs for interpretability analysis
         "interpretability_examples": 8, # Number of examples to capture for interpretability analysis
         "test_generation_samples": 256,
@@ -81,6 +186,8 @@ def run_training(overrides=None):
     }
     if overrides:
         params.update(overrides)
+    if not isinstance(params["isColabPro"], bool):
+        raise ValueError("isColabPro must be a boolean.")
     if params["n_epochs"] < 1:
         raise ValueError("n_epochs must be positive.")
     if params["early_stopping_patience"] is not None and (
@@ -103,7 +210,10 @@ def run_training(overrides=None):
         params["gpu_name"] = torch.cuda.get_device_name(device)
 
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
-    if tracking_uri:
+    if params["isColabPro"] and not tracking_uri:
+        tracking_uri, _ = _start_colab_mlflow_tunnel()
+        mlflow.set_tracking_uri(tracking_uri)
+    elif tracking_uri:
         mlflow.set_tracking_uri(tracking_uri)
     mlflow.set_experiment("PrefixLM_MST_1000_epochs")
     print(f"Mlflow experiment set")
@@ -120,10 +230,10 @@ def run_training(overrides=None):
         path=train_path,
         seed=seed,
         resample_each_epoch=params["resample_train_each_epoch"],
-        k=1,
+        k=params["k_msts"],
     )
-    dataset_val = GraphDataset(path=val_path, seed=seed + 1, resample_each_epoch=False, k=1)
-    dataset_test = GraphDataset(path=test_path, seed=seed + 2, resample_each_epoch=False, k=1)
+    dataset_val = GraphDataset(path=val_path, seed=seed + 1, resample_each_epoch=False, k=params["k_msts"])
+    dataset_test = GraphDataset(path=test_path, seed=seed + 2, resample_each_epoch=False, k=params["k_msts"])
     params["actual_train_examples"] = len(dataset_train)
     params["actual_validation_examples"] = len(dataset_val)
     params["actual_test_examples"] = len(dataset_test)

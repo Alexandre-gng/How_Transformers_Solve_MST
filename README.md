@@ -32,6 +32,32 @@ with a durable artifact store. Without it, MLflow uses its local default
 tracking and artifact locations, which may be ephemeral on hosted GPU machines.
 Keep the checkpoint directory on persistent storage as well.
 
+For training in Colab Pro+, set `isColabPro` to `True` in the
+`run_training` parameter dictionary to start a local MLflow server in Colab and
+expose its UI through an authenticated ngrok tunnel. `NGROK_AUTHTOKEN` lets
+pyngrok create the tunnel; get it from your ngrok account dashboard.
+`MLFLOW_TUNNEL_AUTH` is a separate `username:password` pair that protects the
+public tunnel, so the ngrok URL alone is not enough to access the UI.
+
+In Colab, open the **Secrets** panel (key icon), add secrets named
+`NGROK_AUTHTOKEN` and `MLFLOW_TUNNEL_AUTH`, and enable notebook access for both.
+Install the project requirements if needed, then load the secrets and enable
+tunneling in the notebook's training parameter cell:
+
+```python
+import os
+from google.colab import userdata
+
+os.environ["NGROK_AUTHTOKEN"] = userdata.get("NGROK_AUTHTOKEN")
+os.environ["MLFLOW_TUNNEL_AUTH"] = userdata.get("MLFLOW_TUNNEL_AUTH")
+training_params["isColabPro"] = True
+```
+
+The run prints the ngrok URL; open it in your local browser and enter the
+`MLFLOW_TUNNEL_AUTH` credentials when prompted. The tunnel is available while
+the Colab runtime is running. If `MLFLOW_TRACKING_URI` is set, it takes
+precedence and this tunnel is not started.
+
 Training writes an atomic `last.pt` checkpoint every epoch and a `best.pt`
 checkpoint selected by validation loss under `models/mst_prefixlm`. MLflow
 records token-level metrics each epoch, generated-MST validation samples every
