@@ -52,6 +52,7 @@ def _resolve_device(requested):
 
 
 def _start_colab_mlflow_tunnel():
+    print("Starting _start_colab_mlflow_tunnel()...")
     global _MLFLOW_SERVER_PROCESS, _MLFLOW_TUNNEL
 
     if _MLFLOW_SERVER_PROCESS is not None and _MLFLOW_SERVER_PROCESS.poll() is None:
@@ -166,7 +167,7 @@ def run_training(overrides=None):
         "n_test": 20000, # 20000
         "n_val": 2500, # 2500
         "k_msts": 3, # 3
-        "isColabPro": False,
+        "isColabPro": True, # Set to True if running in Colab Pro, False otherwise
         "num_workers": None,
         "checkpoint_artifact_every": 10,
         "generation_eval_every": 5,
@@ -217,6 +218,7 @@ def run_training(overrides=None):
         mlflow.set_tracking_uri(tracking_uri)
     mlflow.set_experiment("PrefixLM_MST_1000_epochs")
     print(f"Mlflow experiment set")
+
     dataset_dir = Path(params["dataset_dir"])
     train_path = dataset_dir / "train.npz"
     val_path = dataset_dir / "val.npz"
