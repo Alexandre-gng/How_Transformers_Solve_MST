@@ -52,17 +52,15 @@ def _resolve_device(requested):
 
 
 def _start_colab_mlflow_tunnel(ngrok_token=None, tunnel_auth=None):
-    print("Starting _start_colab_mlflow_tunnel()...")
     global _MLFLOW_SERVER_PROCESS, _MLFLOW_TUNNEL
 
-    print(f"ngrok_token: {ngrok_token}, os environment token: {os.environ.get("NGROK_AUTHTOKEN")}")
     ngrok_token = ngrok_token or os.environ.get("NGROK_AUTHTOKEN")
     if not ngrok_token:
         raise ValueError(
             "Set NGROK_AUTHTOKEN in the Colab secrets or environment to enable "
             "MLflow tunneling."
         )
-    tunnel_auth = os.environ.get("MLFLOW_TUNNEL_AUTH")
+    tunnel_auth = tunnel_auth or os.environ.get("MLFLOW_TUNNEL_AUTH")
     auth_user, auth_separator, auth_password = (tunnel_auth or "").partition(":")
     if not auth_separator or not auth_user or not auth_password:
         raise ValueError(
@@ -70,7 +68,7 @@ def _start_colab_mlflow_tunnel(ngrok_token=None, tunnel_auth=None):
             "public MLflow tunnel."
         )
 
-    from pyngrok import ngrok
+    from pyngrok import conf, ngrok
 
     tracking_dir = ROOT / "mlruns" / "colab"
     tracking_dir.mkdir(parents=True, exist_ok=True)
@@ -78,8 +76,10 @@ def _start_colab_mlflow_tunnel(ngrok_token=None, tunnel_auth=None):
     backend_store_uri = f"sqlite:///{(tracking_dir / 'mlflow.db').as_posix()}"
     artifacts_uri = (tracking_dir / "artifacts").resolve().as_uri()
     try:
-        ngrok.set_auth_token(ngrok_token)
-        _MLFLOW_TUNNEL = ngrok.connect("5000", auth=tunnel_auth)
+        pyngrok_config = conf.PyngrokConfig(auth_token=ngrok_token)
+        _MLFLOW_TUNNEL = ngrok.connect(
+            "5000", auth=tunnel_auth, pyngrok_config=pyngrok_config
+        )
     except Exception as error:
         raise RuntimeError("Could not create the authenticated MLflow tunnel.") from error
 
@@ -214,7 +214,6 @@ def run_training(overrides=None):
 
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
     print(f"MLflow tracking URI: {tracking_uri}, params['isColabPro']: {params['isColabPro']}")
-    print(f"params['ngrok_token']: {params['ngrok_token']}, params['tunnel_auth']: {params['tunnel_auth']}")
     if params["isColabPro"]:
         tracking_uri, _ = _start_colab_mlflow_tunnel(
             ngrok_token=params["ngrok_token"], tunnel_auth=params["tunnel_auth"]
