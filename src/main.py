@@ -51,14 +51,14 @@ def _resolve_device(requested):
     return device
 
 
-def _start_colab_mlflow_tunnel():
+def _start_colab_mlflow_tunnel(ngrok_token=None, tunnel_auth=None):
     print("Starting _start_colab_mlflow_tunnel()...")
     global _MLFLOW_SERVER_PROCESS, _MLFLOW_TUNNEL
 
     if _MLFLOW_SERVER_PROCESS is not None and _MLFLOW_SERVER_PROCESS.poll() is None:
         return "http://127.0.0.1:5000", _MLFLOW_TUNNEL.public_url
-
-    ngrok_token = os.environ.get("NGROK_AUTHTOKEN")
+    print(f"ngrok_token: {ngrok_token}, os environment token: {os.environ.get("NGROK_AUTHTOKEN")}")
+    ngrok_token = ngrok_token or os.environ.get("NGROK_AUTHTOKEN")
     if not ngrok_token:
         raise ValueError(
             "Set NGROK_AUTHTOKEN in the Colab secrets or environment to enable "
@@ -184,6 +184,8 @@ def run_training(overrides=None):
         "checkpoint_dir": os.environ.get(
             "CHECKPOINT_DIR", str(default_checkpoint_dir)
         ),
+        "ngrok_token": None,
+        "tunnel_auth": None,
     }
     if overrides:
         params.update(overrides)
@@ -214,8 +216,11 @@ def run_training(overrides=None):
 
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
     print(f"MLflow tracking URI: {tracking_uri}, params['isColabPro']: {params['isColabPro']}")
+    print(f"params['ngrok_token']: {params['ngrok_token']}, params['tunnel_auth']: {params['tunnel_auth']}")
     if params["isColabPro"]:
-        tracking_uri, _ = _start_colab_mlflow_tunnel()
+        tracking_uri, _ = _start_colab_mlflow_tunnel(
+            ngrok_token=params["ngrok_token"], tunnel_auth=params["tunnel_auth"]
+        )
         mlflow.set_tracking_uri(tracking_uri)
     elif tracking_uri:
         mlflow.set_tracking_uri(tracking_uri)
