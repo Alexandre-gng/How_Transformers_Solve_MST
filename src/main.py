@@ -55,8 +55,6 @@ def _start_colab_mlflow_tunnel(ngrok_token=None, tunnel_auth=None):
     print("Starting _start_colab_mlflow_tunnel()...")
     global _MLFLOW_SERVER_PROCESS, _MLFLOW_TUNNEL
 
-    if _MLFLOW_SERVER_PROCESS is not None and _MLFLOW_SERVER_PROCESS.poll() is None:
-        return "http://127.0.0.1:5000", _MLFLOW_TUNNEL.public_url
     print(f"ngrok_token: {ngrok_token}, os environment token: {os.environ.get("NGROK_AUTHTOKEN")}")
     ngrok_token = ngrok_token or os.environ.get("NGROK_AUTHTOKEN")
     if not ngrok_token:
