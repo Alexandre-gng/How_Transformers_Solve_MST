@@ -214,11 +214,15 @@ def run_training(overrides=None):
 
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
     print(f"MLflow tracking URI: {tracking_uri}, params['isColabPro']: {params['isColabPro']}")
-    if params["isColabPro"] and not tracking_uri:
+    if params["isColabPro"]:
         tracking_uri, _ = _start_colab_mlflow_tunnel()
         mlflow.set_tracking_uri(tracking_uri)
     elif tracking_uri:
         mlflow.set_tracking_uri(tracking_uri)
+    else:
+        raise ValueError(
+            "MLFLOW_TRACKING_URI must be set in the environment or Colab Pro must be used."
+        )
     mlflow.set_experiment("PrefixLM_MST_1000_epochs")
     print(f"Mlflow experiment set")
 
