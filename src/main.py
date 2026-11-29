@@ -209,8 +209,11 @@ def run_training(overrides=None):
     params["device"] = str(device)
     if device.type == "cuda":
         params["gpu_name"] = torch.cuda.get_device_name(device)
+    print(f"Device: {device}")
+
 
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
+    print(f"MLflow tracking URI: {tracking_uri}, params['isColabPro']: {params['isColabPro']}")
     if params["isColabPro"] and not tracking_uri:
         tracking_uri, _ = _start_colab_mlflow_tunnel()
         mlflow.set_tracking_uri(tracking_uri)
