@@ -15,7 +15,6 @@ import mlflow
 import numpy as np
 import torch
 import torch.nn as nn
-import mlflow
 from mlflow.models import ModelSignature
 from mlflow.types.schema import Schema, TensorSpec
 
@@ -51,34 +50,52 @@ def _resolve_device(requested):
     return device
 
 
-def _start_colab_mlflow_tunnel(ngrok_token=None, tunnel_auth=None):
+def _is_colab_runtime():
+    return "COLAB_RELEASE_TAG" in os.environ or "google.colab" in sys.modules
+
+
+def _start_colab_mlflow_tunnel():
     global _MLFLOW_SERVER_PROCESS, _MLFLOW_TUNNEL
 
-    ngrok_token = ngrok_token or os.environ.get("NGROK_AUTHTOKEN")
+    if _MLFLOW_SERVER_PROCESS is not None or _MLFLOW_TUNNEL is not None:
+        if (
+            _MLFLOW_SERVER_PROCESS is not None
+            and _MLFLOW_SERVER_PROCESS.poll() is None
+            and _MLFLOW_TUNNEL is not None
+        ):
+            return "http://127.0.0.1:5000", _MLFLOW_TUNNEL.public_url
+        raise RuntimeError(
+            "An earlier MLflow/Ngrok startup did not complete cleanly. "
+            "Restart the Colab runtime before trying again."
+        )
+
+    ngrok_token = os.environ.get("NGROK_AUTHTOKEN")
     if not ngrok_token:
         raise ValueError(
-            "Set NGROK_AUTHTOKEN in the Colab secrets or environment to enable "
-            "MLflow tunneling."
+            "Add NGROK_AUTHTOKEN to Colab Secrets before starting MLflow."
         )
-    tunnel_auth = tunnel_auth or os.environ.get("MLFLOW_TUNNEL_AUTH")
+    tunnel_auth = os.environ.get("MLFLOW_TUNNEL_AUTH")
     auth_user, auth_separator, auth_password = (tunnel_auth or "").partition(":")
     if not auth_separator or not auth_user or not auth_password:
         raise ValueError(
-            "Set MLFLOW_TUNNEL_AUTH as 'username:password' to protect the "
-            "public MLflow tunnel."
+            "Add MLFLOW_TUNNEL_AUTH as 'username:password' to Colab Secrets "
+            "to protect the public MLflow UI."
         )
 
     from pyngrok import conf, ngrok
 
     tracking_dir = ROOT / "mlruns" / "colab"
     tracking_dir.mkdir(parents=True, exist_ok=True)
+    artifact_dir = tracking_dir / "artifacts"
+    artifact_dir.mkdir(parents=True, exist_ok=True)
     tracking_uri = "http://127.0.0.1:5000"
     backend_store_uri = f"sqlite:///{(tracking_dir / 'mlflow.db').as_posix()}"
-    artifacts_uri = (tracking_dir / "artifacts").resolve().as_uri()
     try:
         pyngrok_config = conf.PyngrokConfig(auth_token=ngrok_token)
         _MLFLOW_TUNNEL = ngrok.connect(
-            "5000", auth=tunnel_auth, pyngrok_config=pyngrok_config
+            "5000",
+            auth=tunnel_auth,
+            pyngrok_config=pyngrok_config,
         )
     except Exception as error:
         raise RuntimeError("Could not create the authenticated MLflow tunnel.") from error
@@ -106,7 +123,7 @@ def _start_colab_mlflow_tunnel(ngrok_token=None, tunnel_auth=None):
                 "--backend-store-uri",
                 backend_store_uri,
                 "--artifacts-destination",
-                artifacts_uri,
+                str(artifact_dir.resolve()),
                 "--allowed-hosts",
                 allowed_hosts,
             ]
@@ -138,7 +155,7 @@ def _start_colab_mlflow_tunnel(ngrok_token=None, tunnel_auth=None):
         _MLFLOW_TUNNEL = None
         raise
 
-    print(f"MLflow UI (open this URL locally): {_MLFLOW_TUNNEL.public_url}")
+    print(f"MLflow UI (requires the configured login): {_MLFLOW_TUNNEL.public_url}")
     print(f"MLflow tracking URI (inside Colab): {tracking_uri}")
     return tracking_uri, _MLFLOW_TUNNEL.public_url
 
@@ -165,7 +182,6 @@ def run_training(overrides=None):
         "n_test": 20000, # 20000
         "n_val": 2500, # 2500
         "k_msts": 3, # 3
-        "isColabPro": True, # Set to True if running in Colab Pro, False otherwise
         "num_workers": None,
         "checkpoint_artifact_every": 10,
         "generation_eval_every": 5,
@@ -182,13 +198,9 @@ def run_training(overrides=None):
         "checkpoint_dir": os.environ.get(
             "CHECKPOINT_DIR", str(default_checkpoint_dir)
         ),
-        "ngrok_token": None,
-        "tunnel_auth": None,
     }
     if overrides:
         params.update(overrides)
-    if not isinstance(params["isColabPro"], bool):
-        raise ValueError("isColabPro must be a boolean.")
     if params["n_epochs"] < 1:
         raise ValueError("n_epochs must be positive.")
     if params["early_stopping_patience"] is not None and (
@@ -213,18 +225,15 @@ def run_training(overrides=None):
 
 
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
-    print(f"MLflow tracking URI: {tracking_uri}, params['isColabPro']: {params['isColabPro']}")
-    if params["isColabPro"]:
-        tracking_uri, _ = _start_colab_mlflow_tunnel(
-            ngrok_token=params["ngrok_token"], tunnel_auth=params["tunnel_auth"]
-        )
+    if tracking_uri:
         mlflow.set_tracking_uri(tracking_uri)
-    elif tracking_uri:
+    elif _is_colab_runtime():
+        tracking_uri, _ = _start_colab_mlflow_tunnel()
         mlflow.set_tracking_uri(tracking_uri)
     else:
-        raise ValueError(
-            "MLFLOW_TRACKING_URI must be set in the environment or Colab Pro must be used."
-        )
+        tracking_uri = (ROOT / "mlruns").resolve().as_uri()
+        mlflow.set_tracking_uri(tracking_uri)
+    print(f"MLflow tracking URI: {tracking_uri}")
     mlflow.set_experiment("PrefixLM_MST_1000_epochs")
     print(f"Mlflow experiment set")
 
