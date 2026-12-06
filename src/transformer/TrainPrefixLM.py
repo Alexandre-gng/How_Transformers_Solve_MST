@@ -244,7 +244,8 @@ def train_1_epoch(
         total_correct = 0
     gradient_norms = []
     number_of_batches = len(dataloader)
-    
+    print(f"Training on {number_of_batches} batches...")
+    print(f"Training on {len(dataloader.dataset)} graphs in the training set...")
     for batch in dataloader:
         print(f"Training on batch {dataloader._index_sampler._counter}/{number_of_batches}...")
         batch = batch.to(device, non_blocking=is_cuda)
