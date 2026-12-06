@@ -243,8 +243,10 @@ def train_1_epoch(
         total_tokens = 0
         total_correct = 0
     gradient_norms = []
-
+    number_of_batches = len(dataloader)
+    
     for batch in dataloader:
+        print(f"Training on batch {dataloader._index_sampler._counter}/{number_of_batches}...")
         batch = batch.to(device, non_blocking=is_cuda)
         optimizer.zero_grad(set_to_none=True)
         loss, outputs, targets, valid_targets = _batch_loss(
