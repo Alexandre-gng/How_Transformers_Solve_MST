@@ -3,16 +3,16 @@ import json
 import os
 import platform
 import random
+import socket
 import subprocess
 import sys
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from pathlib import Path
 
 from pyngrok import ngrok, conf
-import getpass
 
 import mlflow
 import numpy as np
@@ -32,6 +32,8 @@ from transformer.TrainPrefixLM import (
 
 ROOT = Path(__file__).resolve().parent.parent
 
+MLFLOW_PORT = 5000
+MLFLOW_STARTUP_TIMEOUT_SECONDS = 60
 _MLFLOW_SERVER_PROCESS = None
 _MLFLOW_TUNNEL = None
 
@@ -57,7 +59,45 @@ def _is_colab_runtime():
     return "COLAB_RELEASE_TAG" in os.environ or "google.colab" in sys.modules
 
 
-def _start_colab_mlflow_tunnel():
+def _mlflow_storage_dir():
+    """Return a persistent MLflow directory, using Google Drive in Colab."""
+    configured_dir = os.environ.get("MLFLOW_DIR")
+    if configured_dir:
+        return Path(configured_dir).expanduser().resolve()
+
+    if _is_colab_runtime():
+        # Mount Drive in the notebook first, or set MLFLOW_DIR to its mount path.
+        drive_root = Path("/content/drive/MyDrive")
+        if not drive_root.is_dir():
+            raise RuntimeError(
+                "Google Drive is not mounted at /content/drive/MyDrive. "
+                "Mount it in Colab or set MLFLOW_DIR to a directory on Drive."
+            )
+        return drive_root / "mlflow"
+
+    return ROOT / "mlruns"
+
+
+def _stop_colab_mlflow_tunnel():
+    """Stop only the MLflow server and ngrok tunnel started by this module."""
+    global _MLFLOW_SERVER_PROCESS, _MLFLOW_TUNNEL
+
+    if _MLFLOW_SERVER_PROCESS is not None:
+        if _MLFLOW_SERVER_PROCESS.poll() is None:
+            _MLFLOW_SERVER_PROCESS.terminate()
+            try:
+                _MLFLOW_SERVER_PROCESS.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                _MLFLOW_SERVER_PROCESS.kill()
+                _MLFLOW_SERVER_PROCESS.wait()
+        _MLFLOW_SERVER_PROCESS = None
+
+    if _MLFLOW_TUNNEL is not None:
+        ngrok.disconnect(_MLFLOW_TUNNEL.public_url)
+        _MLFLOW_TUNNEL = None
+
+
+def _start_colab_mlflow_tunnel(backend_store_uri, artifact_dir):
     global _MLFLOW_SERVER_PROCESS, _MLFLOW_TUNNEL
 
     if _MLFLOW_SERVER_PROCESS is not None or _MLFLOW_TUNNEL is not None:
@@ -66,17 +106,22 @@ def _start_colab_mlflow_tunnel():
             and _MLFLOW_SERVER_PROCESS.poll() is None
             and _MLFLOW_TUNNEL is not None
         ):
-            return "http://127.0.0.1:5000", _MLFLOW_TUNNEL.public_url
+            return f"http://127.0.0.1:{MLFLOW_PORT}", _MLFLOW_TUNNEL.public_url
         raise RuntimeError(
             "An earlier MLflow/Ngrok startup did not complete cleanly. "
-            "Restart the Colab runtime before trying again."
+            "Call _stop_colab_mlflow_tunnel() before trying again."
         )
 
+    # Keep both the SQLite backend and model/artifact files on mounted Drive.
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    tracking_uri = f"http://127.0.0.1:{MLFLOW_PORT}"
     ngrok_token = os.environ.get("NGROK_AUTHTOKEN")
     if not ngrok_token:
         raise ValueError(
             "Add NGROK_AUTHTOKEN to Colab Secrets before starting MLflow."
         )
+
+    # ngrok's basic authentication protects the public tracking UI.
     tunnel_auth = os.environ.get("MLFLOW_TUNNEL_AUTH")
     auth_user, auth_separator, auth_password = (tunnel_auth or "").partition(":")
     if not auth_separator or not auth_user or not auth_password:
@@ -85,28 +130,31 @@ def _start_colab_mlflow_tunnel():
             "to protect the public MLflow UI."
         )
 
-    from pyngrok import conf, ngrok
+    # Fail clearly instead of attaching ngrok to another service on this port.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as port_socket:
+        try:
+            port_socket.bind(("127.0.0.1", MLFLOW_PORT))
+        except OSError as error:
+            raise RuntimeError(
+                f"Port {MLFLOW_PORT} is already in use. Stop that service first."
+            ) from error
 
-    tracking_dir = ROOT / "mlruns" / "colab"
-    tracking_dir.mkdir(parents=True, exist_ok=True)
-    artifact_dir = tracking_dir / "artifacts"
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    tracking_uri = "http://127.0.0.1:5000"
-    backend_store_uri = f"sqlite:///{(tracking_dir / 'mlflow.db').as_posix()}"
+    pyngrok_config = conf.PyngrokConfig(auth_token=ngrok_token)
     try:
-        pyngrok_config = conf.PyngrokConfig(auth_token=ngrok_token)
         _MLFLOW_TUNNEL = ngrok.connect(
-            "5000",
+            addr=str(MLFLOW_PORT),
+            proto="http",
             auth=tunnel_auth,
             pyngrok_config=pyngrok_config,
         )
     except Exception as error:
         raise RuntimeError("Could not create the authenticated MLflow tunnel.") from error
 
+    # MLflow 3 validates incoming Host headers and browser origins explicitly.
     allowed_hosts = ",".join(
         (
-            "127.0.0.1:5000",
-            "localhost:5000",
+            f"127.0.0.1:{MLFLOW_PORT}",
+            f"localhost:{MLFLOW_PORT}",
             urlsplit(_MLFLOW_TUNNEL.public_url).netloc,
         )
     )
@@ -120,7 +168,7 @@ def _start_colab_mlflow_tunnel():
                 "--host",
                 "127.0.0.1",
                 "--port",
-                "5000",
+                str(MLFLOW_PORT),
                 "--workers",
                 "1",
                 "--backend-store-uri",
@@ -129,10 +177,12 @@ def _start_colab_mlflow_tunnel():
                 str(artifact_dir.resolve()),
                 "--allowed-hosts",
                 allowed_hosts,
+                "--cors-allowed-origins",
+                _MLFLOW_TUNNEL.public_url,
             ]
         )
 
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + MLFLOW_STARTUP_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
             if _MLFLOW_SERVER_PROCESS.poll() is not None:
                 raise RuntimeError(
@@ -140,27 +190,50 @@ def _start_colab_mlflow_tunnel():
                     f"(exit code {_MLFLOW_SERVER_PROCESS.returncode})."
                 )
             try:
-                with urlopen(f"{tracking_uri}/health", timeout=1):
+                health_request = Request(
+                    f"{tracking_uri}/health",
+                    headers={"Host": urlsplit(_MLFLOW_TUNNEL.public_url).netloc},
+                )
+                with urlopen(health_request, timeout=1):
                     break
+            except HTTPError:
+                raise
             except (URLError, TimeoutError):
-                time.sleep(1)
+                time.sleep(0.5)
         else:
-            raise TimeoutError("The MLflow tracking server did not become ready.")
+            raise TimeoutError(
+                "The MLflow tracking server did not become ready within "
+                f"{MLFLOW_STARTUP_TIMEOUT_SECONDS} seconds."
+            )
     except Exception:
-        if (
-            _MLFLOW_SERVER_PROCESS is not None
-            and _MLFLOW_SERVER_PROCESS.poll() is None
-        ):
-            _MLFLOW_SERVER_PROCESS.terminate()
-            _MLFLOW_SERVER_PROCESS.wait()
-        _MLFLOW_SERVER_PROCESS = None
-        ngrok.disconnect(_MLFLOW_TUNNEL.public_url)
-        _MLFLOW_TUNNEL = None
+        _stop_colab_mlflow_tunnel()
         raise
 
     print(f"MLflow UI (requires the configured login): {_MLFLOW_TUNNEL.public_url}")
-    print(f"MLflow tracking URI (inside Colab): {tracking_uri}")
     return tracking_uri, _MLFLOW_TUNNEL.public_url
+
+
+def _configure_mlflow():
+    """Select the persistent SQLite store and expose it in Colab if needed."""
+    tracking_dir = _mlflow_storage_dir()
+    tracking_dir.mkdir(parents=True, exist_ok=True)
+    database_path = tracking_dir / "mlflow.db"
+    artifact_dir = tracking_dir / "artifacts"
+
+    # An absolute path ensures SQLite creates the database in the chosen folder.
+    backend_store_uri = f"sqlite:///{database_path.as_posix()}"
+    if _is_colab_runtime():
+        tracking_uri, _ = _start_colab_mlflow_tunnel(
+            backend_store_uri,
+            artifact_dir,
+        )
+    else:
+        tracking_uri = backend_store_uri
+
+    mlflow.set_tracking_uri(tracking_uri)
+    print(f"MLflow tracking URI: {tracking_uri}")
+    print(f"MLflow database: {database_path}")
+    return tracking_uri
 
 
 def run_training(overrides=None):
@@ -226,34 +299,10 @@ def run_training(overrides=None):
         params["gpu_name"] = torch.cuda.get_device_name(device)
     print(f"Device: {device}")
 
-    
-    """
-    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
-
-    if tracking_uri:
-        mlflow.set_tracking_uri(tracking_uri)
-    elif _is_colab_runtime():
-        tracking_uri, _ = _start_colab_mlflow_tunnel()
-        mlflow.set_tracking_uri(tracking_uri)
-    else:
-        tracking_uri = (ROOT / "mlruns").resolve().as_uri()
-        mlflow.set_tracking_uri(tracking_uri)
-    """
-    
-    MLFLOW_TRACKING_URI = "sqlite:///mlflow.db"
-    tracking_uri = MLFLOW_TRACKING_URI
-    subprocess.Popen(["mlflow", "ui", "--backend-store-uri", MLFLOW_TRACKING_URI, "--port", "5000"])
-    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
-
-    print(f"MLflow tracking URI: {tracking_uri}")
+    # In Colab, tracking uses the local server while its SQLite DB lives on Drive.
+    tracking_uri = _configure_mlflow()
     mlflow.set_experiment("PrefixLM_MST_1000_epochs")
-    print(f"Mlflow experiment set")
-    print("Enter your authtoken, which can be copied from https://dashboard.ngrok.com/auth")
-    conf.get_default().auth_token = getpass.getpass()
-    # Expose the MLflow UI on port 5000
-    port = 5000
-    public_url = ngrok.connect(port).public_url
-    print(f' * ngrok tunnel "{public_url}" -> "http://127.0.0.1:{port}"')
+    print("MLflow experiment set.")
 
     dataset_dir = Path(params["dataset_dir"])
     train_path = dataset_dir / "train.npz"

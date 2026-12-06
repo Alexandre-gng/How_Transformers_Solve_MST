@@ -27,36 +27,33 @@ python src\main.py
 For mounted persistent volumes, set `CHECKPOINT_DIR` before starting. Set
 `DATASET_DIR` to override the dataset location.
 
-For remote tracking, set `MLFLOW_TRACKING_URI` to the tracking server configured
-with a durable artifact store. Without it, MLflow uses its local default
-tracking and artifact locations, which may be ephemeral on hosted GPU machines.
-Keep the checkpoint directory on persistent storage as well.
-
-For training in Colab Pro+, set `isColabPro` to `True` in the
-`run_training` parameter dictionary to start a local MLflow server in Colab and
-expose its UI through an authenticated ngrok tunnel. `NGROK_AUTHTOKEN` lets
-pyngrok create the tunnel; get it from your ngrok account dashboard.
-`MLFLOW_TUNNEL_AUTH` is a separate `username:password` pair that protects the
-public tunnel, so the ngrok URL alone is not enough to access the UI.
+MLflow stores its SQLite database in `mlruns/mlflow.db` when running locally.
+In Colab, mount Google Drive before starting training; by default the database
+and artifacts are saved under `/content/drive/MyDrive/mlflow`. Set `MLFLOW_DIR`
+to another directory on the mounted Drive to change that location. Keep the
+checkpoint directory on persistent storage as well.
 
 In Colab, open the **Secrets** panel (key icon), add secrets named
 `NGROK_AUTHTOKEN` and `MLFLOW_TUNNEL_AUTH`, and enable notebook access for both.
-Install the project requirements if needed, then load the secrets and enable
-tunneling in the notebook's training parameter cell:
+The first secret is your ngrok account token; the second is a separate
+`username:password` pair protecting the public MLflow UI. Then mount Drive,
+load the secrets, and start the training script:
 
 ```python
 import os
-from google.colab import userdata
+from google.colab import drive, userdata
 
+drive.mount("/content/drive")
 os.environ["NGROK_AUTHTOKEN"] = userdata.get("NGROK_AUTHTOKEN")
 os.environ["MLFLOW_TUNNEL_AUTH"] = userdata.get("MLFLOW_TUNNEL_AUTH")
-training_params["isColabPro"] = True
 ```
 
-The run prints the ngrok URL; open it in your local browser and enter the
-`MLFLOW_TUNNEL_AUTH` credentials when prompted. The tunnel is available while
-the Colab runtime is running. If `MLFLOW_TRACKING_URI` is set, it takes
-precedence and this tunnel is not started.
+Run `!python src/main.py` after the cell above. The script starts a local
+MLflow tracking server, checks that it is ready, and prints an authenticated
+ngrok URL. Open the URL in a browser and enter the `MLFLOW_TUNNEL_AUTH`
+credentials when prompted. The database and artifact files remain in Drive;
+the server and tunnel stay available while the Colab runtime is running. You
+can also set `MLFLOW_DIR` to a custom path on the mounted Drive.
 
 Training writes an atomic `last.pt` checkpoint every epoch and a `best.pt`
 checkpoint selected by validation loss under `models/mst_prefixlm`. MLflow
