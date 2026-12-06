@@ -229,11 +229,14 @@ def train_1_epoch(
     model, optimizer, criterion, dataloader, device, return_stats=False
 ):
     model.to(device)
+    print(f"Model passed on device: {device}")
     model.train()
+    print("training...")
     is_cuda = torch.device(device).type == "cuda"
     if is_cuda:
         torch.cuda.reset_peak_memory_stats(device)
     started_at = time.perf_counter()
+    print("Starting training epoch...")
     if is_cuda:
         total_loss = torch.zeros((), dtype=torch.float64, device=device)
         total_tokens = torch.zeros((), dtype=torch.long, device=device)
