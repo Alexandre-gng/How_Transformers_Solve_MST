@@ -28,32 +28,21 @@ For mounted persistent volumes, set `CHECKPOINT_DIR` before starting. Set
 `DATASET_DIR` to override the dataset location.
 
 MLflow stores its SQLite database in `mlruns/mlflow.db` when running locally.
-In Colab, mount Google Drive before starting training; by default the database
-and artifacts are saved under `/content/drive/MyDrive/mlflow`. Set `MLFLOW_DIR`
-to another directory on the mounted Drive to change that location. Keep the
-checkpoint directory on persistent storage as well.
+Set `MLFLOW_DIR` to choose another local directory. In Colab, run
+[`src/main.ipynb`](src/main.ipynb) from top to bottom. It mounts Google Drive,
+stores `mlflow.db`, MLflow artifacts, and checkpoints there, starts a local
+tracking server, and exposes the UI through an authenticated ngrok tunnel.
+The notebook clones this repository into Colab's temporary disk; training
+outputs remain under `MyDrive/mlflow` and `MyDrive/mst_prefixlm`.
 
-In Colab, open the **Secrets** panel (key icon), add secrets named
-`NGROK_AUTHTOKEN` and `MLFLOW_TUNNEL_AUTH`, and enable notebook access for both.
-The first secret is your ngrok account token; the second is a separate
-`username:password` pair protecting the public MLflow UI. Then mount Drive,
-load the secrets, and start the training script:
-
-```python
-import os
-from google.colab import drive, userdata
-
-drive.mount("/content/drive")
-os.environ["NGROK_AUTHTOKEN"] = userdata.get("NGROK_AUTHTOKEN")
-os.environ["MLFLOW_TUNNEL_AUTH"] = userdata.get("MLFLOW_TUNNEL_AUTH")
-```
-
-Run `!python src/main.py` after the cell above. The script starts a local
-MLflow tracking server, checks that it is ready, and prints an authenticated
-ngrok URL. Open the URL in a browser and enter the `MLFLOW_TUNNEL_AUTH`
-credentials when prompted. The database and artifact files remain in Drive;
-the server and tunnel stay available while the Colab runtime is running. You
-can also set `MLFLOW_DIR` to a custom path on the mounted Drive.
+Before starting the notebook, add `NGROK_AUTHTOKEN` (your ngrok token) and
+`MLFLOW_TUNNEL_AUTH` (a private `username:password` pair) in Colab's **Secrets**
+panel and allow notebook access to both. The printed ngrok URL opens the MLflow
+UI; enter the configured username and password when prompted. The training
+script itself only configures the MLflow tracking URI: local runs use SQLite,
+while the Colab notebook supplies the URI of its Drive-backed MLflow server.
+For a custom Drive location, edit `MLFLOW_DIR` in the notebook before starting
+the server.
 
 Training writes an atomic `last.pt` checkpoint every epoch and a `best.pt`
 checkpoint selected by validation loss under `models/mst_prefixlm`. MLflow
