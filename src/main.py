@@ -11,6 +11,9 @@ from urllib.parse import urlsplit
 from urllib.request import urlopen
 from pathlib import Path
 
+from pyngrok import ngrok, conf
+import getpass
+
 import mlflow
 import numpy as np
 import torch
@@ -223,8 +226,10 @@ def run_training(overrides=None):
         params["gpu_name"] = torch.cuda.get_device_name(device)
     print(f"Device: {device}")
 
-
+    
+    """
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
+
     if tracking_uri:
         mlflow.set_tracking_uri(tracking_uri)
     elif _is_colab_runtime():
@@ -233,9 +238,22 @@ def run_training(overrides=None):
     else:
         tracking_uri = (ROOT / "mlruns").resolve().as_uri()
         mlflow.set_tracking_uri(tracking_uri)
+    """
+    
+    MLFLOW_TRACKING_URI = "sqlite:///mlflow.db"
+    tracking_uri = MLFLOW_TRACKING_URI
+    subprocess.Popen(["mlflow", "ui", "--backend-store-uri", MLFLOW_TRACKING_URI, "--port", "5000"])
+    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+
     print(f"MLflow tracking URI: {tracking_uri}")
     mlflow.set_experiment("PrefixLM_MST_1000_epochs")
     print(f"Mlflow experiment set")
+    print("Enter your authtoken, which can be copied from https://dashboard.ngrok.com/auth")
+    conf.get_default().auth_token = getpass.getpass()
+    # Expose the MLflow UI on port 5000
+    port = 5000
+    public_url = ngrok.connect(port).public_url
+    print(f' * ngrok tunnel "{public_url}" -> "http://127.0.0.1:{port}"')
 
     dataset_dir = Path(params["dataset_dir"])
     train_path = dataset_dir / "train.npz"
