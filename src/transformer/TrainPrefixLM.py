@@ -763,7 +763,9 @@ def train_n_epochs(
         print(f"Starting epoch {epoch + 1}/{n_epochs}...")
         dataset = getattr(dataloader_train, "dataset", None)
         if hasattr(dataset, "set_epoch"):
+            print(f"Remapping dataset for epoch {epoch + 1}...")
             dataset.set_epoch(epoch)
+            print(f"Remapping complete for epoch {epoch + 1}. train_1_epoch starts")
 
         _, train_loss, train_stats = train_1_epoch(
             model,
@@ -773,8 +775,20 @@ def train_n_epochs(
             device,
             return_stats=True,
         )
+        print(
+            f"Epoch {epoch + 1}/{n_epochs} "
+            f"train_loss={train_loss:.4f} "
+            f"train_token_accuracy={train_stats['token_accuracy']:.4f} "
+            f"tokens_per_second={train_stats['tokens_per_second']:.1f}"
+        )
         eval_loss, eval_accuracy, eval_f1, _ = evaluate(
             model, criterion, dataloader_eval, device
+        )
+        print(
+            f"Epoch {epoch + 1}/{n_epochs} "
+            f"eval_loss={eval_loss:.4f} "
+            f"eval_token_accuracy={eval_accuracy:.4f} "
+            f"eval_token_f1={eval_f1:.4f}"
         )
         if isinstance(scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
             scheduler.step(eval_loss)
@@ -835,6 +849,7 @@ def train_n_epochs(
             f"Epoch {completed_epoch}/{n_epochs} "
             f"train_loss={train_loss:.4f} eval_loss={eval_loss:.4f} "
             f"eval_token_accuracy={eval_accuracy:.4f} "
+            f"eval_token_f1={eval_f1:.4f} "
             f"tokens_per_second={train_stats['tokens_per_second']:.1f}"
         )
 

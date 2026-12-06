@@ -82,12 +82,13 @@ def run_training(overrides=None):
     params = {
         "d_model": 128, # 256
         "n_heads": 4,
-        "n_layers": 2, 
+        "n_layers": 2,
         "max_len": 128,
         "ffn_dim": 512, # 1024
-        "dropout": 0.1, 
+        "dropout": 0, 
         "batch_size": 32,
-        "learning_rate": 0.001,
+        "learning_rate": 1e-4,
+        "weight_decay": 1e-5,
         "n_epochs": 1000,
         "seed": 42, 
         "n_train": 100000, # 100000
@@ -196,7 +197,7 @@ def run_training(overrides=None):
         dropout=params["dropout"],
     ).to(device)
     optimizer = torch.optim.AdamW(
-        model.parameters(), lr=params["learning_rate"]
+        model.parameters(), lr=params["learning_rate"], weight_decay=params["weight_decay"]
     )
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
         optimizer, factor=0.5, patience=10
