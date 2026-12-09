@@ -129,12 +129,21 @@ def run_training(overrides=None):
         torch.cuda.manual_seed_all(seed)
 
     device = _resolve_device(os.environ.get("TRAIN_DEVICE", "auto"))
-    if params["num_workers"] is None:
+    worker_override = os.environ.get("TRAIN_NUM_WORKERS")
+    if worker_override is not None:
+        params["num_workers"] = int(worker_override)
+    elif params["num_workers"] is None:
         params["num_workers"] = 2 if device.type == "cuda" else 0
+    if params["num_workers"] < 0:
+        raise ValueError("num_workers must be non-negative.")
     params["device"] = str(device)
     if device.type == "cuda":
         params["gpu_name"] = torch.cuda.get_device_name(device)
-    print(f"Device: {device}")
+    print(
+        f"Device: {device}; training DataLoader workers: "
+        f"{params['num_workers']}",
+        flush=True,
+    )
 
     # In Colab, tracking uses the local server while its SQLite DB lives on Drive.
     tracking_uri = _configure_mlflow()
@@ -185,8 +194,13 @@ def run_training(overrides=None):
     dataloader_test = torch.utils.data.DataLoader(
         dataset_test, shuffle=False, **evaluation_loader_options
     )
-    print(f"Dataloaders created - Train: {len(dataloader_train)}, Validation: {len(dataloader_val)}, Test: {len(dataloader_test)}")
+    print(
+        f"Dataloaders created - Train: {len(dataloader_train)}, "
+        f"Validation: {len(dataloader_val)}, Test: {len(dataloader_test)}",
+        flush=True,
+    )
     print(f"Model parameters: {params}")
+    print(f"Moving model to {device}...", flush=True)
     model = PrefixLMTransformer(
         vocab_size=len(ALPHABET),
         d_model=params["d_model"],
@@ -195,7 +209,11 @@ def run_training(overrides=None):
         max_len=params["max_len"],
         ffn_dim=params["ffn_dim"],
         dropout=params["dropout"],
-    ).to(device)
+    )
+    model = model.to(device)
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+    print(f"Model placement completed on {device}.", flush=True)
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=params["learning_rate"], weight_decay=params["weight_decay"]
     )

@@ -16,8 +16,11 @@ python src\main.py
 ```
 
 Set `TRAIN_DEVICE=cuda` to require a GPU; training exits with an explicit error
-if CUDA is unavailable. `TRAIN_DEVICE=cpu` forces CPU. To continue from a local
-checkpoint, set `RESUME_FROM` to the path of `last.pt`, for example:
+if CUDA is unavailable. `TRAIN_DEVICE=cpu` forces CPU. Set
+`TRAIN_NUM_WORKERS=0` to disable DataLoader worker processes when diagnosing a
+first-batch stall; otherwise the runner chooses a default based on the device.
+To continue from a local checkpoint, set `RESUME_FROM` to the path of `last.pt`,
+for example:
 
 ```powershell
 $env:RESUME_FROM = "models\mst_prefixlm\last.pt"

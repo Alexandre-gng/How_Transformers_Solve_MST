@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Project Brief - Verso</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&family=Caveat:wght@500;700&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width:794px;height:1123px;box-sizing:border-box;padding:36px 36px 28px;background:#FFFEFB;color:#1B1B1F;font-family:Inter,sans-serif;display:flex;flex-direction:column;gap:16px;overflow:hidden">
+
+<!-- Bandeau -->
+<div style="display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;justify-content:space-between;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#0B6E6E;font-weight:600">
+<span>Project Brief · Verso</span>
+<span>Interprétabilité mécaniste d'un Transformer · MST</span>
+</div>
+<div style="height:2px;background:#1B1B1F"></div>
+</div>
+
+<!-- 4. Solution -->
+<div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;align-items:center;gap:10px">
+<div style="width:24px;height:24px;border-radius:12px;background:#0B6E6E;color:#fff;font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center">4</div>
+<h2 style="margin:0;font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:17px">Grandes lignes de la solution</h2>
+<div style="flex:1;height:1px;background:#D5D5D8"></div>
+</div>
+<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">
+<div style="border:1px solid #1B1B1F;border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:5px">
+<div style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:13px;color:#0B6E6E">A · Données</div>
+<div style="font-size:12px;line-height:1.4">Graphes pondérés non orientés générés à la volée (poids uniformes ou euclidiens, graphes denses ou épars), encodés en liste d'arêtes suivie d'un séparateur.</div>
+</div>
+<div style="border:1px solid #1B1B1F;border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:5px">
+<div style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:13px;color:#0B6E6E">B · Modèle</div>
+<div style="font-size:12px;line-height:1.4">Transformer compact (Prefix-LM ou encodeur-décodeur léger, moins de 5 M de paramètres), curriculum dès |V| = 5 à 8. Cible : plus de 90 % d'Exact Match.</div>
+</div>
+<div style="border:1px solid #1B1B1F;border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:5px">
+<div style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:13px;color:#0B6E6E">C · Interprétabilité</div>
+<div style="font-size:12px;line-height:1.4">Cartes d'attention, PCA/SVD du flux résiduel, sondes linéaires (composantes connexes, cycles, tri des poids), activation patching et ablations.</div>
+</div>
+<div style="border:1px solid #1B1B1F;border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:5px">
+<div style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:13px;color:#0B6E6E">D · Généralisation</div>
+<div style="font-size:12px;line-height:1.4">Tests hors-distribution : tailles et topologies inédites, poids égaux, graphes déconnectés. Objectif : trancher entre algorithme, heuristique et mémorisation.</div>
+</div>
+</div>

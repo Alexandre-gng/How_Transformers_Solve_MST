@@ -2,6 +2,7 @@ import json
 import os
 import random
 import time
+from itertools import chain
 from pathlib import Path
 
 import mlflow
@@ -228,15 +229,16 @@ def evaluate(model, criterion, dataloader, device):
 def train_1_epoch(
     model, optimizer, criterion, dataloader, device, return_stats=False
 ):
+    print(f"train_1_epoch: moving model to {device}...", flush=True)
     model.to(device)
-    print(f"Model passed on device: {device}")
-    model.train()
-    print("training...")
     is_cuda = torch.device(device).type == "cuda"
+    if is_cuda:
+        torch.cuda.synchronize(device)
+    print(f"train_1_epoch: model is ready on {device}.", flush=True)
+    model.train()
     if is_cuda:
         torch.cuda.reset_peak_memory_stats(device)
     started_at = time.perf_counter()
-    print("Starting training epoch...")
     if is_cuda:
         total_loss = torch.zeros((), dtype=torch.float64, device=device)
         total_tokens = torch.zeros((), dtype=torch.long, device=device)
@@ -247,10 +249,35 @@ def train_1_epoch(
         total_correct = 0
     gradient_norms = []
     number_of_batches = len(dataloader)
-    print(f"Training on {number_of_batches} batches...")
-    print(f"Training on {len(dataloader.dataset)} graphs in the training set...")
-    for batch in dataloader:
-        print(f"Training on batch {dataloader._index_sampler._counter}/{number_of_batches}...")
+    print(
+        f"Training on {number_of_batches} batches "
+        f"({len(dataloader.dataset)} graphs).",
+        flush=True,
+    )
+    print("Starting the training DataLoader iterator...", flush=True)
+    dataloader_iterator = iter(dataloader)
+    print("DataLoader iterator started.", flush=True)
+    print("Waiting for the first training batch...", flush=True)
+    first_batch_started = time.perf_counter()
+    try:
+        first_batch = next(dataloader_iterator)
+    except StopIteration as error:
+        raise ValueError("Cannot train on an empty dataloader.") from error
+    print(
+        "First training batch received in "
+        f"{time.perf_counter() - first_batch_started:.2f}s.",
+        flush=True,
+    )
+    first_batch_compute_started = time.perf_counter()
+
+    for batch_number, batch in enumerate(
+        chain((first_batch,), dataloader_iterator), start=1
+    ):
+        if batch_number == 1 or batch_number % 100 == 0:
+            print(
+                f"Processing training batch {batch_number}/{number_of_batches}...",
+                flush=True,
+            )
         batch = batch.to(device, non_blocking=is_cuda)
         optimizer.zero_grad(set_to_none=True)
         loss, outputs, targets, valid_targets = _batch_loss(
@@ -261,6 +288,12 @@ def train_1_epoch(
             model.parameters(), max_norm=float("inf")
         )
         optimizer.step()
+        if batch_number == 1:
+            print(
+                "First training batch completed in "
+                f"{time.perf_counter() - first_batch_compute_started:.2f}s.",
+                flush=True,
+            )
 
         if is_cuda:
             token_count = valid_targets.sum()
@@ -766,12 +799,16 @@ def train_n_epochs(
         )
 
     for epoch in range(start_epoch, n_epochs):
-        print(f"Starting epoch {epoch + 1}/{n_epochs}...")
+        print(f"Starting epoch {epoch + 1}/{n_epochs}...", flush=True)
         dataset = getattr(dataloader_train, "dataset", None)
         if hasattr(dataset, "set_epoch"):
-            print(f"Remapping dataset for epoch {epoch + 1}...")
+            print(f"Remapping dataset for epoch {epoch + 1}...", flush=True)
             dataset.set_epoch(epoch)
-            print(f"Remapping complete for epoch {epoch + 1}. train_1_epoch starts")
+            print(
+                f"Remapping complete for epoch {epoch + 1}. "
+                "train_1_epoch starts",
+                flush=True,
+            )
 
         _, train_loss, train_stats = train_1_epoch(
             model,
