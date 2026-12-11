@@ -87,8 +87,8 @@ def run_training(overrides=None):
         "ffn_dim": 512, # 1024
         "dropout": 0, 
         "batch_size": 32,
-        "learning_rate": 1e-4,
-        "weight_decay": 1e-5,
+        "learning_rate": 5e-4,
+        "weight_decay": 1e-3,
         "n_epochs": 1000,
         "seed": 42, 
         "n_train": 100000, # 100000
@@ -215,10 +215,10 @@ def run_training(overrides=None):
         torch.cuda.synchronize(device)
     print(f"Model placement completed on {device}.", flush=True)
     optimizer = torch.optim.AdamW(
-        model.parameters(), lr=params["learning_rate"], weight_decay=params["weight_decay"]
+        model.parameters(), lr=params["learning_rate"], betas=(0.9, 0.99), weight_decay=params["weight_decay"]
     )
-    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, factor=0.5, patience=10
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=params["n_epochs"]/params["batch_size"], eta_min=0.1 * params["learning_rate"]
     )
     criterion = nn.CrossEntropyLoss()
     checkpoint_dir = Path(params["checkpoint_dir"])
