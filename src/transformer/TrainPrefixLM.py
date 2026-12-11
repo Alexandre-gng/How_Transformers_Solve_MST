@@ -798,6 +798,9 @@ def train_n_epochs(
             train_dataloader=dataloader_train,
         )
 
+    parameter_count = sum(parameter.numel() for parameter in model.parameters())
+    print(f"Nombre de paramètres du modèle : {parameter_count:,}", flush=True)
+
     for epoch in range(start_epoch, n_epochs):
         print(f"Starting epoch {epoch + 1}/{n_epochs}...", flush=True)
         dataset = getattr(dataloader_train, "dataset", None)

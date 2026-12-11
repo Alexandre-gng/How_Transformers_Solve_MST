@@ -1,8 +1,6 @@
-import numpy as np
+from selection import build_dataset
 
-from selection import build_dataset, sample_instance
-
-path_raw = ["graphs/raw/graph"+str(i)+"c.g6" for i in range(3, 11)]
+path_raw = ["graphs/raw/graph" + str(i) + "c.g6" for i in range(3, 10)]
 print(f"Raw graphs paths: {path_raw}")
 
 build_dataset(paths=path_raw, n_train=100000, n_test=20000, n_val=2500, 
