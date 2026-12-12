@@ -72,14 +72,17 @@ def _configure_mlflow():
     print(f"MLflow tracking URI: {tracking_uri}")
     return tracking_uri
 
+    print(f"MLflow tracking URI: {mlflow.get_tracking_uri()}")
 
 def run_training(overrides=None):
+    print(f"Root directory: {ROOT}")
     resume_from = os.environ.get("RESUME_FROM")
     default_checkpoint_dir = (
         Path(resume_from).parent
         if resume_from and "CHECKPOINT_DIR" not in os.environ
         else ROOT / "models" / "mst_prefixlm"
     )
+    print(f"Default checkpoint directory: {default_checkpoint_dir}")
     params = {
         "d_model": 128, # 256
         "n_heads": 4,
@@ -99,7 +102,7 @@ def run_training(overrides=None):
         "num_workers": None,
         "checkpoint_artifact_every": 10,
         "generation_eval_every": 5,
-        "generation_eval_samples": 128, 
+        "generation_eval_samples": 128, # The number of samples to evaluate during generation evaluation
         "interpretability_capture_every": 10, # Capture activations every N epochs for interpretability analysis
         "interpretability_examples": 8, # Number of examples to capture for interpretability analysis
         "test_generation_samples": 256,
