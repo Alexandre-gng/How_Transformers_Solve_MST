@@ -199,9 +199,11 @@ def evaluate(model, criterion, dataloader, device):
     total_tokens = 0
     all_targets = []
     all_predictions = []
-
+    nb_batch = 0
     with torch.no_grad():
         for batch in dataloader:
+            nb_batch += 1
+            print(f"Batch #{nb_batch} / {len(dataloader)}", flush=True)
             batch = batch.to(
                 device, non_blocking=torch.device(device).type == "cuda"
             )
@@ -912,6 +914,9 @@ def train_n_epochs(
                 if isinstance(value, (int, float))
                 and name != "examples"
             }
+            flat_generation_metrics["eval_perfect_tree_accuracy"] = (
+                generation_metrics["optimal_tree_rate"]
+            )
             for group_name in ("by_node_count", "by_edge_count"):
                 for group, group_metrics in generation_metrics[group_name].items():
                     for metric_name, value in group_metrics.items():
@@ -919,6 +924,12 @@ def train_n_epochs(
                             flat_generation_metrics[
                                 f"eval_{group_name}_{group}_{metric_name}"
                             ] = value
+            for node_count, node_metrics in generation_metrics[
+                "by_node_count"
+            ].items():
+                flat_generation_metrics[
+                    f"eval_perfect_tree_accuracy_nodes_{node_count}"
+                ] = node_metrics["optimal_tree_rate"]
             if active_run is not None:
                 mlflow.log_metrics(flat_generation_metrics, step=completed_epoch)
             report_path = checkpoint_dir / f"generation_eval_epoch_{completed_epoch}.json"

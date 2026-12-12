@@ -20,6 +20,7 @@ from transformer.TrainPrefixLM import (
     evaluate_generated_msts,
     train_n_epochs,
 )
+from transformer.MSTAccuracyPlots import log_mst_accuracy_plots
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -280,6 +281,9 @@ def run_training(overrides=None):
             "test_loss": test_loss,
             "test_token_accuracy": test_accuracy,
             "test_token_f1": test_f1,
+            "test_perfect_tree_accuracy": generation_metrics[
+                "optimal_tree_rate"
+            ],
             "test_valid_tree_rate": generation_metrics["valid_tree_rate"],
             "test_optimal_tree_rate": generation_metrics["optimal_tree_rate"],
             "test_exact_sequence_rate": generation_metrics["exact_sequence_rate"],
@@ -294,7 +298,17 @@ def run_training(overrides=None):
                         test_metrics[
                             f"test_{group_name}_{group}_{metric_name}"
                         ] = value
+        for node_count, node_metrics in generation_metrics[
+            "by_node_count"
+        ].items():
+            test_metrics[
+                f"test_perfect_tree_accuracy_nodes_{node_count}"
+            ] = node_metrics["optimal_tree_rate"]
         mlflow.log_metrics(test_metrics, step=params["n_epochs"])
+        log_mst_accuracy_plots(
+            generation_records,
+            artifact_path="test_evaluation/plots",
+        )
         test_report_path = checkpoint_dir / "test_generation.json"
         with test_report_path.open("w", encoding="utf-8") as report_file:
             json.dump(generation_records, report_file, indent=2)
