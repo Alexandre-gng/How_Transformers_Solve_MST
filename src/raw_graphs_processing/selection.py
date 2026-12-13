@@ -132,9 +132,9 @@ def build_dataset(paths, n_train=1_000_000, n_test=500_000, n_val=0,
 
     Args:
         paths (list of str): List of paths to graph6 files, one per n.
-        n_train (int): Number of training samples.
-        n_test (int): Number of test samples.
-        n_val (int): Number of validation samples.
+        n_train (int): Number of training samples. If > max available, will be capped.
+        n_test (int): Number of test samples. If > max available, will be capped.
+        n_val (int): Number of validation samples. If > max available, will be capped.
         out_dir (str): Output directory for the dataset.
         seed (int): Random seed for reproducibility.
         tree_share (float): Share of trees in the dataset.

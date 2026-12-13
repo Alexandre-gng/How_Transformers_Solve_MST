@@ -362,10 +362,11 @@ def train_1_epoch(
 
 
 def _checkpoint_state(
-    model, optimizer, epoch, best_validation_loss, scheduler, train_dataloader
+    params, model, optimizer, epoch, best_validation_loss, scheduler, train_dataloader
 ):
     state = {
         "format_version": 1,
+        "params": params,
         "epoch": epoch,
         "best_validation_loss": best_validation_loss,
         "model_config": {
@@ -395,6 +396,7 @@ def _checkpoint_state(
 def save_checkpoint(
     path,
     model,
+    params,
     optimizer,
     epoch,
     best_validation_loss,
@@ -406,6 +408,7 @@ def save_checkpoint(
     temporary_path = path.with_name(path.name + ".tmp")
     torch.save(
         _checkpoint_state(
+            params,
             model,
             optimizer,
             epoch,
@@ -529,6 +532,23 @@ def _is_spanning_tree(predicted_tokens, edges, weights, node_count):
     return True, sum(edge_weights[edge] for edge in predicted_edges)
 
 
+def _count_predicted_edges_in_graph(predicted_tokens, edges):
+    graph_edges = {tuple(sorted(edge)) for edge in edges}
+    generated_edge_count = (len(predicted_tokens) + 1) // 2
+    existing_edge_count = 0
+
+    for index in range(0, len(predicted_tokens), 2):
+        if index + 1 >= len(predicted_tokens):
+            continue
+        first, second = predicted_tokens[index : index + 2]
+        if not first.isdecimal() or not second.isdecimal():
+            continue
+        edge = tuple(sorted((int(first), int(second))))
+        existing_edge_count += edge in graph_edges
+
+    return existing_edge_count, generated_edge_count
+
+
 def evaluate_generated_msts(model, dataloader, device, max_examples=128):
     """
     Evaluate the model's ability to generate minimum spanning trees (MSTs) from graph inputs.
@@ -566,6 +586,9 @@ def evaluate_generated_msts(model, dataloader, device, max_examples=128):
             valid, predicted_weight = _is_spanning_tree(
                 predicted_tokens, edges, weights, node_count
             )
+            existing_predicted_edges, generated_edges = (
+                _count_predicted_edges_in_graph(predicted_tokens, edges)
+            )
             _, optimal_weight = kruskal(
                 node_count, np.asarray(edges), np.asarray(weights), seed=0, k=1
             )
@@ -587,6 +610,8 @@ def evaluate_generated_msts(model, dataloader, device, max_examples=128):
                     "predicted_tokens": predicted_tokens,
                     "node_count": node_count,
                     "edge_count": len(edges),
+                    "existing_predicted_edges": existing_predicted_edges,
+                    "generated_edges": generated_edges,
                     "valid_tree": valid,
                     "predicted_weight": predicted_weight,
                     "optimal_weight": optimal_weight,
@@ -623,6 +648,12 @@ def evaluate_generated_msts(model, dataloader, device, max_examples=128):
                 record["matches_any_mst"] for record in group_records
             )
             / group_count,
+            "existing_edge_rate": sum(
+                record["existing_predicted_edges"] for record in group_records
+            )
+            / max(
+                sum(record["generated_edges"] for record in group_records), 1
+            ),
         }
 
     def grouped_rates(group_field):
@@ -642,6 +673,10 @@ def evaluate_generated_msts(model, dataloader, device, max_examples=128):
             record["matches_any_mst"] for record in records
         )
         / count,
+        "existing_edge_rate": sum(
+            record["existing_predicted_edges"] for record in records
+        )
+        / max(sum(record["generated_edges"] for record in records), 1),
         "by_node_count": grouped_rates("node_count"),
         "by_edge_count": grouped_rates("edge_count"),
     }, records
@@ -759,6 +794,7 @@ def train_n_epochs(
     model,
     optimizer,
     criterion,
+    params,
     dataloader_train,
     dataloader_eval,
     device,
@@ -854,6 +890,7 @@ def train_n_epochs(
         last_path = save_checkpoint(
             checkpoint_dir / "last.pt",
             model,
+            params,
             optimizer,
             completed_epoch,
             best_validation_loss,
@@ -864,6 +901,7 @@ def train_n_epochs(
             best_path = save_checkpoint(
                 checkpoint_dir / "best.pt",
                 model,
+                params,
                 optimizer,
                 completed_epoch,
                 best_validation_loss,

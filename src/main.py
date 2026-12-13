@@ -20,7 +20,10 @@ from transformer.TrainPrefixLM import (
     evaluate_generated_msts,
     train_n_epochs,
 )
-from transformer.MSTAccuracyPlots import log_mst_accuracy_plots
+from transformer.MSTAccuracyPlots import (
+    log_edge_presence_heatmap,
+    log_mst_accuracy_plots,
+)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -74,9 +77,10 @@ def _configure_mlflow():
 
     print(f"MLflow tracking URI: {mlflow.get_tracking_uri()}")
 
-def run_training(overrides=None):
+def run_training(params=None, path_model=None):
+    parameter_overrides = params
     print(f"Root directory: {ROOT}")
-    resume_from = os.environ.get("RESUME_FROM")
+    resume_from = path_model or os.environ.get("RESUME_FROM")
     default_checkpoint_dir = (
         Path(resume_from).parent
         if resume_from and "CHECKPOINT_DIR" not in os.environ
@@ -116,8 +120,63 @@ def run_training(overrides=None):
             "CHECKPOINT_DIR", str(default_checkpoint_dir)
         ),
     }
-    if overrides:
-        params.update(overrides)
+    if parameter_overrides:
+        params.update(parameter_overrides)
+
+    model_weights = None
+    checkpoint_path = None
+    if resume_from is not None:
+        checkpoint_path = Path(resume_from).expanduser()
+        if not checkpoint_path.is_file():
+            raise FileNotFoundError(
+                f"Model checkpoint not found: {checkpoint_path}"
+            )
+        checkpoint = torch.load(
+            checkpoint_path, map_location="cpu", weights_only=False
+        )
+        if not isinstance(checkpoint, dict):
+            raise ValueError("The model checkpoint must contain a state dictionary.")
+
+        saved_params = checkpoint.get("params")
+        if isinstance(saved_params, dict):
+            params.update(saved_params)
+            if parameter_overrides:
+                params.update(parameter_overrides)
+
+        model_config = checkpoint.get("model_config")
+        if isinstance(model_config, dict):
+            if model_config.get("vocab_size", len(ALPHABET)) != len(ALPHABET):
+                raise ValueError("The checkpoint vocabulary does not match.")
+            for checkpoint_key, parameter_key in (
+                ("model_dim", "d_model"),
+                ("n_heads", "n_heads"),
+                ("n_layers", "n_layers"),
+                ("max_len", "max_len"),
+                ("ffn_dim", "ffn_dim"),
+                ("dropout", "dropout"),
+            ):
+                if checkpoint_key in model_config:
+                    params[parameter_key] = model_config[checkpoint_key]
+
+        if "format_version" in checkpoint:
+            if checkpoint["format_version"] != 1:
+                raise ValueError("Unsupported model checkpoint format.")
+            resume_from = checkpoint_path
+        else:
+            model_weights = checkpoint.get(
+                "model_state_dict", checkpoint.get("state_dict")
+            )
+            if model_weights is None and checkpoint and all(
+                isinstance(value, torch.Tensor)
+                for value in checkpoint.values()
+            ):
+                model_weights = checkpoint
+            if model_weights is None:
+                raise ValueError(
+                    "The checkpoint does not contain model weights."
+                )
+            resume_from = None
+
     if params["n_epochs"] < 1:
         raise ValueError("n_epochs must be positive.")
     if params["early_stopping_patience"] is not None and (
@@ -215,6 +274,8 @@ def run_training(overrides=None):
         dropout=params["dropout"],
     )
     model = model.to(device)
+    if model_weights is not None:
+        model.load_state_dict(model_weights)
     if device.type == "cuda":
         torch.cuda.synchronize(device)
     print(f"Model placement completed on {device}.", flush=True)
@@ -242,7 +303,9 @@ def run_training(overrides=None):
                 "platform": platform.platform(),
                 "cuda_runtime_version": torch.version.cuda or "unavailable",
                 "device": str(device),
-                "resumed_from_checkpoint": str(resume_from is not None).lower(),
+                "resumed_from_checkpoint": str(
+                    checkpoint_path is not None
+                ).lower(),
             }
         )
         mlflow.log_param("train_dataset_sha256", _sha256(train_path))
@@ -254,6 +317,7 @@ def run_training(overrides=None):
             model,
             optimizer,
             criterion,
+            params=params,
             dataloader_train=dataloader_train,
             dataloader_eval=dataloader_val,
             device=device,
@@ -284,9 +348,13 @@ def run_training(overrides=None):
             "test_loss": test_loss,
             "test_token_accuracy": test_accuracy,
             "test_token_f1": test_f1,
+            "test_generated_edge_presence_rate": generation_metrics[
+                "existing_edge_rate"
+            ],
             "test_perfect_tree_accuracy": generation_metrics[
                 "optimal_tree_rate"
             ],
+            # Share of generated trees that are valid spanning trees of the input graph.
             "test_valid_tree_rate": generation_metrics["valid_tree_rate"],
             "test_optimal_tree_rate": generation_metrics["optimal_tree_rate"],
             "test_exact_sequence_rate": generation_metrics["exact_sequence_rate"],
@@ -309,6 +377,10 @@ def run_training(overrides=None):
             ] = node_metrics["optimal_tree_rate"]
         mlflow.log_metrics(test_metrics, step=params["n_epochs"])
         log_mst_accuracy_plots(
+            generation_records,
+            artifact_path="test_evaluation/plots",
+        )
+        log_edge_presence_heatmap(
             generation_records,
             artifact_path="test_evaluation/plots",
         )
@@ -355,17 +427,21 @@ def run_training(overrides=None):
                 ]
             ),
         )
-        mlflow.pytorch.log_model(
-            model,
-            name="PrefixLMTransformer",
-            signature=signature,
-            input_example=(
-                sample.numpy(),
-                prefix_len.numpy(),
-                padding_mask.numpy(),
-            ),
-            params=params,
-        )
+        model.to("cpu")
+        try:
+            mlflow.pytorch.log_model(
+                model,
+                name="PrefixLMTransformer",
+                signature=signature,
+                input_example=(
+                    sample.numpy(),
+                    prefix_len.numpy(),
+                    padding_mask.numpy(),
+                ),
+                params=params,
+            )
+        finally:
+            model.to(device)
     return model
 
 
