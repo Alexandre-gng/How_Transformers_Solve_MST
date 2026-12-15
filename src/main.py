@@ -220,9 +220,10 @@ def run_training(params=None, path_model=None):
     meta_path = dataset_dir / "meta.json"
     
     for path in (train_path, val_path, test_path, meta_path):
-        if not path.is_file() and path is not None:
-            raise FileNotFoundError(f"Required dataset file not found: {path}")
-    
+        if path is not None:
+            if not path.is_file():
+                raise FileNotFoundError(f"Required dataset file not found: {path}")
+        
     dataset_train = GraphDataset(
         path=train_path,
         seed=seed,
