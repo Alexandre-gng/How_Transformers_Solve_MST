@@ -114,7 +114,7 @@ def run_training(params=None, path_model=None):
         "resample_train_each_epoch": True,
         "dataset_dir": os.environ.get(
             "DATASET_DIR",
-            str(ROOT / "graphs" / "datasets" / "data_100k_20k_2500"),
+            str(ROOT / "graphs" / "datasets" / "data_3_to_7_nodes"),
         ),
         "checkpoint_dir": os.environ.get(
             "CHECKPOINT_DIR", str(default_checkpoint_dir)
@@ -215,23 +215,24 @@ def run_training(params=None, path_model=None):
 
     dataset_dir = Path(params["dataset_dir"])
     train_path = dataset_dir / "train.npz"
-    val_path = dataset_dir / "val.npz"
+    val_path = dataset_dir / "val.npz" if params["n_val"] > 0 else None
     test_path = dataset_dir / "test.npz"
     meta_path = dataset_dir / "meta.json"
+    
     for path in (train_path, val_path, test_path, meta_path):
-        if not path.is_file():
+        if not path.is_file() and path is not None:
             raise FileNotFoundError(f"Required dataset file not found: {path}")
-
+    
     dataset_train = GraphDataset(
         path=train_path,
         seed=seed,
         resample_each_epoch=params["resample_train_each_epoch"],
         k=params["k_msts"],
     )
-    dataset_val = GraphDataset(path=val_path, seed=seed + 1, resample_each_epoch=False, k=params["k_msts"])
     dataset_test = GraphDataset(path=test_path, seed=seed + 2, resample_each_epoch=False, k=params["k_msts"])
+    dataset_val = GraphDataset(path=val_path, seed=seed + 1, resample_each_epoch=False, k=params["k_msts"]) if val_path is not None else None
     params["actual_train_examples"] = len(dataset_train)
-    params["actual_validation_examples"] = len(dataset_val)
+    params["actual_validation_examples"] = len(dataset_val) if dataset_val is not None else 0
     params["actual_test_examples"] = len(dataset_test)
     print(f"Dataset sizes - Train: {len(dataset_train)}, Validation: {len(dataset_val)}, Test: {len(dataset_test)}")
     loader_generator = torch.Generator().manual_seed(seed)
@@ -309,7 +310,7 @@ def run_training(params=None, path_model=None):
             }
         )
         mlflow.log_param("train_dataset_sha256", _sha256(train_path))
-        mlflow.log_param("validation_dataset_sha256", _sha256(val_path))
+        mlflow.log_param("validation_dataset_sha256", _sha256(val_path)) if params["n_val"] > 0 else None
         mlflow.log_param("test_dataset_sha256", _sha256(test_path))
         mlflow.log_artifact(str(meta_path), artifact_path="dataset")
 
@@ -319,7 +320,7 @@ def run_training(params=None, path_model=None):
             criterion,
             params=params,
             dataloader_train=dataloader_train,
-            dataloader_eval=dataloader_val,
+            dataloader_eval=dataloader_val if params["n_val"] > 0 else dataloader_test,
             device=device,
             n_epochs=params["n_epochs"],
             path_save_model=checkpoint_dir,
