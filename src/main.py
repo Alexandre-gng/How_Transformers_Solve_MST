@@ -230,7 +230,7 @@ def run_training(params=None, path_model=None):
     params["actual_train_examples"] = len(dataset_train)
     params["actual_validation_examples"] = len(dataset_val) if dataset_val is not None else 0
     params["actual_test_examples"] = len(dataset_test)
-    print(f"Dataset sizes - Train: {len(dataset_train)}, Validation: {len(dataset_val)}, Test: {len(dataset_test)}")
+    print(f"Dataset sizes - Train: {len(dataset_train)}, Validation: {len(dataset_val) if dataset_val is not None else 0}, Test: {len(dataset_test)}")
     loader_generator = torch.Generator().manual_seed(seed)
     loader_options = {
         "batch_size": params["batch_size"],
@@ -250,13 +250,13 @@ def run_training(params=None, path_model=None):
     }
     dataloader_val = torch.utils.data.DataLoader(
         dataset_val, shuffle=False, **evaluation_loader_options
-    )
+    ) if dataset_val is not None else None
     dataloader_test = torch.utils.data.DataLoader(
         dataset_test, shuffle=False, **evaluation_loader_options
     )
     print(
         f"Dataloaders created - Train: {len(dataloader_train)}, "
-        f"Validation: {len(dataloader_val)}, Test: {len(dataloader_test)}",
+        f"Validation: {len(dataloader_val) if dataloader_val is not None else 0}, Test: {len(dataloader_test)}",
         flush=True,
     )
     print(f"Model parameters: {params}")
