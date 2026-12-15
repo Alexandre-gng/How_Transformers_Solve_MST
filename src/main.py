@@ -45,13 +45,15 @@ def _resolve_device(requested):
     return device
 
 
-def _configure_mlflow():
+def _configure_mlflow(checkpoint_tracking_uri=None):
     """Use a supplied tracking server, or a local SQLite database by default."""
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
     if not tracking_uri:
         tracking_dir = os.environ.get("MLFLOW_DIR")
         if tracking_dir:
             tracking_dir = Path(tracking_dir).expanduser()
+        elif checkpoint_tracking_uri:
+            tracking_uri = checkpoint_tracking_uri
         elif (
             "COLAB_RELEASE_TAG" in os.environ
             or "google.colab" in sys.modules
@@ -65,11 +67,12 @@ def _configure_mlflow():
         else:
             tracking_dir = ROOT / "mlruns"
 
-        tracking_dir.mkdir(parents=True, exist_ok=True)
-        database_path = (tracking_dir / "mlflow.db").resolve()
-        # Use an absolute SQLite path so Colab writes the database to Drive.
-        tracking_uri = f"sqlite:///{database_path.as_posix()}"
-        print(f"MLflow database: {database_path}")
+        if tracking_uri is None:
+            tracking_dir.mkdir(parents=True, exist_ok=True)
+            database_path = (tracking_dir / "mlflow.db").resolve()
+            # Use an absolute SQLite path so Colab writes the database to Drive.
+            tracking_uri = f"sqlite:///{database_path.as_posix()}"
+            print(f"MLflow database: {database_path}")
 
     mlflow.set_tracking_uri(tracking_uri)
     print(f"MLflow tracking URI: {tracking_uri}")
@@ -101,9 +104,9 @@ def run_training(params=None, path_model=None):
         "seed": 42, 
         "n_train": 100000, # 100000
         "n_test": 20000, # 20000
-        "n_val": 2500, # 2500
+        "n_val": 0, # 2500
         "k_msts": 3, # 3
-        "num_workers": None,
+        "num_workers": None, # Automatically determined based on device type if None
         "checkpoint_artifact_every": 10,
         "generation_eval_every": 5,
         "generation_eval_samples": 128, # The number of samples to evaluate during generation evaluation
@@ -125,6 +128,7 @@ def run_training(params=None, path_model=None):
 
     model_weights = None
     checkpoint_path = None
+    checkpoint_tracking_uri = None
     if resume_from is not None:
         checkpoint_path = Path(resume_from).expanduser()
         if not checkpoint_path.is_file():
@@ -136,6 +140,15 @@ def run_training(params=None, path_model=None):
         )
         if not isinstance(checkpoint, dict):
             raise ValueError("The model checkpoint must contain a state dictionary.")
+
+        checkpoint_tracking_uri = checkpoint.get("mlflow_tracking_uri")
+        if checkpoint_tracking_uri is not None and (
+            not isinstance(checkpoint_tracking_uri, str)
+            or not checkpoint_tracking_uri.strip()
+        ):
+            raise ValueError(
+                "The checkpoint MLflow tracking URI must be a non-empty string."
+            )
 
         saved_params = checkpoint.get("params")
         if isinstance(saved_params, dict):
@@ -209,7 +222,7 @@ def run_training(params=None, path_model=None):
     )
 
     # In Colab, tracking uses the local server while its SQLite DB lives on Drive.
-    tracking_uri = _configure_mlflow()
+    tracking_uri = _configure_mlflow(checkpoint_tracking_uri)
     mlflow.set_experiment("PrefixLM_MST_1000_epochs")
     print("MLflow experiment set.")
 
@@ -230,8 +243,11 @@ def run_training(params=None, path_model=None):
     params["actual_train_examples"] = len(dataset_train)
     params["actual_validation_examples"] = len(dataset_val) if dataset_val is not None else 0
     params["actual_test_examples"] = len(dataset_test)
-    print(params["n_val"])
-    print(f"Dataset sizes - Train: {len(dataset_train)}, Validation: {len(dataset_val) if params["n_val"] > 0 else 0}, Test: {len(dataset_test)}")
+    print(
+        f"Dataset sizes - Train: {len(dataset_train)}, "
+        f"Validation: {len(dataset_val) if dataset_val is not None else 0}, "
+        f"Test: {len(dataset_test)}"
+    )
     loader_generator = torch.Generator().manual_seed(seed)
     loader_options = {
         "batch_size": params["batch_size"],
@@ -307,7 +323,8 @@ def run_training(params=None, path_model=None):
             }
         )
         mlflow.log_param("train_dataset_sha256", _sha256(train_path))
-        mlflow.log_param("validation_dataset_sha256", _sha256(val_path)) if params["n_val"] > 0 else None
+        if val_path is not None:
+            mlflow.log_param("validation_dataset_sha256", _sha256(val_path))
         mlflow.log_param("test_dataset_sha256", _sha256(test_path))
         mlflow.log_artifact(str(meta_path), artifact_path="dataset")
 
@@ -317,7 +334,9 @@ def run_training(params=None, path_model=None):
             criterion,
             params=params,
             dataloader_train=dataloader_train,
-            dataloader_eval=dataloader_val if params["n_val"] > 0 else dataloader_test,
+            dataloader_eval=(
+                dataloader_val if dataloader_val is not None else dataloader_test
+            ),
             device=device,
             n_epochs=params["n_epochs"],
             path_save_model=checkpoint_dir,
@@ -331,6 +350,7 @@ def run_training(params=None, path_model=None):
             ],
             interpretability_examples=params["interpretability_examples"],
             early_stopping_patience=params["early_stopping_patience"],
+            mlflow_tracking_uri=tracking_uri,
         )
 
         test_loss, test_accuracy, test_f1, _ = evaluate(

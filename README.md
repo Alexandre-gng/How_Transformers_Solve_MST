@@ -47,6 +47,11 @@ while the Colab notebook supplies the URI of its Drive-backed MLflow server.
 For a custom Drive location, edit `MLFLOW_DIR` in the notebook before starting
 the server.
 
+Training checkpoints also store the MLflow tracking URI. When resuming, the
+saved URI is used unless `MLFLOW_TRACKING_URI` or `MLFLOW_DIR` is set in the
+current environment. Checkpoints created before this setting was added continue
+to use the current environment or the default tracking location.
+
 Training writes an atomic `last.pt` checkpoint every epoch and a `best.pt`
 checkpoint selected by validation loss under `models/mst_prefixlm`. MLflow
 records token-level metrics each epoch, generated-MST validation samples every

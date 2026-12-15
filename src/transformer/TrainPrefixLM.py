@@ -362,10 +362,18 @@ def train_1_epoch(
 
 
 def _checkpoint_state(
-    params, model, optimizer, epoch, best_validation_loss, scheduler, train_dataloader
+    params,
+    model,
+    optimizer,
+    epoch,
+    best_validation_loss,
+    scheduler,
+    train_dataloader,
+    mlflow_tracking_uri=None,
 ):
     state = {
         "format_version": 1,
+        "mlflow_tracking_uri": mlflow_tracking_uri,
         "params": params,
         "epoch": epoch,
         "best_validation_loss": best_validation_loss,
@@ -402,6 +410,7 @@ def save_checkpoint(
     best_validation_loss,
     scheduler=None,
     train_dataloader=None,
+    mlflow_tracking_uri=None,
 ):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -415,6 +424,7 @@ def save_checkpoint(
             best_validation_loss,
             scheduler,
             train_dataloader,
+            mlflow_tracking_uri,
         ),
         temporary_path,
     )
@@ -808,6 +818,7 @@ def train_n_epochs(
     interpretability_capture_every=10,
     interpretability_examples=8,
     early_stopping_patience=None,
+    mlflow_tracking_uri=None,
 ):
     if n_epochs < 1:
         raise ValueError("n_epochs must be positive.")
@@ -896,6 +907,7 @@ def train_n_epochs(
             best_validation_loss,
             scheduler=scheduler,
             train_dataloader=dataloader_train,
+            mlflow_tracking_uri=mlflow_tracking_uri,
         )
         if improved:
             best_path = save_checkpoint(
@@ -907,6 +919,7 @@ def train_n_epochs(
                 best_validation_loss,
                 scheduler=scheduler,
                 train_dataloader=dataloader_train,
+                mlflow_tracking_uri=mlflow_tracking_uri,
             )
 
         learning_rate = optimizer.param_groups[0]["lr"]
