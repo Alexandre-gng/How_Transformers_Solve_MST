@@ -99,11 +99,21 @@ Trace collection is opt-in because it retains intermediate tensors and uses
 additional memory. For attribution or causal claims, combine attention
 visualizations with interventions such as head ablation.
 
-## Background
+## Background and State-of-the-art
+
+Several research studies have already focused on understanding AI reasoning; this subfield is gaining increasing importance as it is crucial for the development of reliable models. 
+
+Thus, the scientific community has so far focused on understanding AI for the following problems:
+- Les additions et soustractions modulaires
+- Les multiplications [Qiu et al., 2024]
+- La recherche du chemin le plus court [Cohen et al., 2025]
+- Le problème du voyageur de commerce [Narad et al., 2025]
+
+The last two are problems on graphs; they represent the two best-known problems in this field. After extensive research on Google Scholar (a scientific article search engine), the study of AI models trained on trees in graphs has not yet been done.
 
 Selected references:
-
 - *Spectral Journey: How Transformers Predict the Shortest Path*, Cohen et al.
 - *Mechanistic Interpretability for Neural TSP Solvers*, Narad et al.
 - *Sparse Autoencoders Find Highly Interpretable Features in Language Models*,
   Cunningham et al.
+- *Dissecting Multiplication in Transformers: Insights into LLMs*, Qui et al.
