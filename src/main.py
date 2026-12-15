@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import os
 import platform
 import random
@@ -296,9 +297,17 @@ def run_training(params=None, path_model=None):
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=params["learning_rate"], betas=(0.9, 0.99), weight_decay=params["weight_decay"]
     )
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-        optimizer, T_max=params["n_epochs"]/params["batch_size"], eta_min=0.1 * params["learning_rate"]
-    )
+    steps_per_epoch = len(dataloader_train)
+    total_steps = params["n_epochs"] * steps_per_epoch
+    warmup = steps_per_epoch
+
+    def lr_lambda(step):
+        if step < warmup:
+            return (step + 1) / warmup
+        t = (step - warmup) / max(1, total_steps - warmup)
+        return 0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * t))
+
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
     criterion = nn.CrossEntropyLoss()
     checkpoint_dir = Path(params["checkpoint_dir"])
     checkpoint_dir.mkdir(parents=True, exist_ok=True)

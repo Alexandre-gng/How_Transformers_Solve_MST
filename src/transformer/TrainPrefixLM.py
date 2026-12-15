@@ -229,7 +229,13 @@ def evaluate(model, criterion, dataloader, device):
 
 
 def train_1_epoch(
-    model, optimizer, criterion, dataloader, device, return_stats=False
+    model,
+    optimizer,
+    criterion,
+    dataloader,
+    device,
+    return_stats=False,
+    scheduler=None,
 ):
     print(f"train_1_epoch: moving model to {device}...", flush=True)
     model.to(device)
@@ -290,6 +296,10 @@ def train_1_epoch(
             model.parameters(), max_norm=float("inf")
         )
         optimizer.step()
+        if scheduler is not None and not isinstance(
+            scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau
+        ):
+            scheduler.step()
         if batch_number == 1:
             print(
                 "First training batch completed in "
@@ -559,6 +569,29 @@ def _count_predicted_edges_in_graph(predicted_tokens, edges):
     return existing_edge_count, generated_edge_count
 
 
+def _contains_cycle(predicted_tokens, node_count):
+    parents = list(range(node_count))
+
+    def find(vertex):
+        while parents[vertex] != vertex:
+            parents[vertex] = parents[parents[vertex]]
+            vertex = parents[vertex]
+        return vertex
+
+    for index in range(0, len(predicted_tokens) - 1, 2):
+        first_token, second_token = predicted_tokens[index : index + 2]
+        if not first_token.isdecimal() or not second_token.isdecimal():
+            continue
+        first, second = int(first_token), int(second_token)
+        if first >= node_count or second >= node_count:
+            continue
+        first_root, second_root = find(first), find(second)
+        if first_root == second_root:
+            return True
+        parents[first_root] = second_root
+    return False
+
+
 def evaluate_generated_msts(model, dataloader, device, max_examples=128):
     """
     Evaluate the model's ability to generate minimum spanning trees (MSTs) from graph inputs.
@@ -626,6 +659,16 @@ def evaluate_generated_msts(model, dataloader, device, max_examples=128):
                     "predicted_weight": predicted_weight,
                     "optimal_weight": optimal_weight,
                     "optimal_tree": valid and predicted_weight == optimal_weight,
+                    "relative_weight_gap_percent": (
+                        100 * (predicted_weight - optimal_weight) / optimal_weight
+                        if valid and optimal_weight > 0
+                        else None
+                    ),
+                    "has_cycle": _contains_cycle(
+                        predicted_tokens, node_count
+                    ),
+                    "correct_length": len(predicted_tokens)
+                    == 2 * (node_count - 1),
                     "exact_sequence": predicted_tokens in target_msts,
                     "matches_any_mst": matches_any_mst,
                 }
@@ -640,7 +683,15 @@ def evaluate_generated_msts(model, dataloader, device, max_examples=128):
 
     def rates(group_records):
         group_count = len(group_records)
-        return {
+        generated_outputs = [
+            record for record in group_records if record["predicted_tokens"]
+        ]
+        weight_gaps = [
+            record["relative_weight_gap_percent"]
+            for record in group_records
+            if record["relative_weight_gap_percent"] is not None
+        ]
+        metrics = {
             "examples": group_count,
             "valid_tree_rate": sum(
                 record["valid_tree"] for record in group_records
@@ -664,7 +715,19 @@ def evaluate_generated_msts(model, dataloader, device, max_examples=128):
             / max(
                 sum(record["generated_edges"] for record in group_records), 1
             ),
+            "correct_length_percent": 100
+            * sum(record["correct_length"] for record in group_records)
+            / group_count,
         }
+        if generated_outputs:
+            metrics["cycle_rate"] = sum(
+                record["has_cycle"] for record in generated_outputs
+            ) / len(generated_outputs)
+        if weight_gaps:
+            metrics["mean_relative_weight_gap_percent"] = (
+                sum(weight_gaps) / len(weight_gaps)
+            )
+        return metrics
 
     def grouped_rates(group_field):
         groups = {}
@@ -675,18 +738,7 @@ def evaluate_generated_msts(model, dataloader, device, max_examples=128):
     count = len(records)
     return {
         "examples": count,
-        "valid_tree_rate": sum(record["valid_tree"] for record in records) / count,
-        "optimal_tree_rate": sum(record["optimal_tree"] for record in records) / count,
-        "exact_sequence_rate": sum(record["exact_sequence"] for record in records)
-        / count,
-        "matches_any_mst_rate": sum(
-            record["matches_any_mst"] for record in records
-        )
-        / count,
-        "existing_edge_rate": sum(
-            record["existing_predicted_edges"] for record in records
-        )
-        / max(sum(record["generated_edges"] for record in records), 1),
+        **rates(records),
         "by_node_count": grouped_rates("node_count"),
         "by_edge_count": grouped_rates("edge_count"),
     }, records
@@ -869,6 +921,7 @@ def train_n_epochs(
             dataloader_train,
             device,
             return_stats=True,
+            scheduler=scheduler,
         )
         print(
             f"Epoch {epoch + 1}/{n_epochs} "
@@ -887,8 +940,6 @@ def train_n_epochs(
         )
         if isinstance(scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
             scheduler.step(eval_loss)
-        elif scheduler is not None:
-            scheduler.step()
 
         completed_epoch = epoch + 1
         improved = eval_loss < best_validation_loss
@@ -952,18 +1003,39 @@ def train_n_epochs(
             f"tokens_per_second={train_stats['tokens_per_second']:.1f}"
         )
 
+        generation_metrics, records = evaluate_generated_msts(
+            model,
+            dataloader_eval,
+            device,
+            max_examples=generation_eval_samples,
+        )
+        epoch_generation_metrics = {}
+        if "mean_relative_weight_gap_percent" in generation_metrics:
+            epoch_generation_metrics[
+                "eval_mean_relative_weight_gap_percent"
+            ] = generation_metrics["mean_relative_weight_gap_percent"]
+        if "cycle_rate" in generation_metrics:
+            epoch_generation_metrics["eval_cycle_rate"] = generation_metrics[
+                "cycle_rate"
+            ]
+        epoch_generation_metrics["eval_correct_length_percent"] = (
+            generation_metrics["correct_length_percent"]
+        )
+        if active_run is not None:
+            mlflow.log_metrics(epoch_generation_metrics, step=completed_epoch)
+
         if generation_eval_every and completed_epoch % generation_eval_every == 0:
-            generation_metrics, records = evaluate_generated_msts(
-                model,
-                dataloader_eval,
-                device,
-                max_examples=generation_eval_samples,
-            )
             flat_generation_metrics = {
                 f"eval_{name}": value
                 for name, value in generation_metrics.items()
                 if isinstance(value, (int, float))
                 and name != "examples"
+                and name
+                not in {
+                    "correct_length_percent",
+                    "cycle_rate",
+                    "mean_relative_weight_gap_percent",
+                }
             }
             flat_generation_metrics["eval_perfect_tree_accuracy"] = (
                 generation_metrics["optimal_tree_rate"]
