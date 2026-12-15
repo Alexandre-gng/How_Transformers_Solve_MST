@@ -230,6 +230,7 @@ def run_training(params=None, path_model=None):
     params["actual_train_examples"] = len(dataset_train)
     params["actual_validation_examples"] = len(dataset_val) if dataset_val is not None else 0
     params["actual_test_examples"] = len(dataset_test)
+    print(params["n_val"])
     print(f"Dataset sizes - Train: {len(dataset_train)}, Validation: {len(dataset_val) if params["n_val"] > 0 else 0}, Test: {len(dataset_test)}")
     loader_generator = torch.Generator().manual_seed(seed)
     loader_options = {
