@@ -226,11 +226,11 @@ def run_training(params=None, path_model=None):
         k=params["k_msts"],
     )
     dataset_test = GraphDataset(path=test_path, seed=seed + 2, resample_each_epoch=False, k=params["k_msts"])
-    dataset_val = GraphDataset(path=val_path, seed=seed + 1, resample_each_epoch=False, k=params["k_msts"]) if val_path is not None else None
+    dataset_val = GraphDataset(path=val_path, seed=seed + 1, resample_each_epoch=False, k=params["k_msts"]) if params["n_val"] > 0 else None
     params["actual_train_examples"] = len(dataset_train)
     params["actual_validation_examples"] = len(dataset_val) if dataset_val is not None else 0
     params["actual_test_examples"] = len(dataset_test)
-    print(f"Dataset sizes - Train: {len(dataset_train)}, Validation: {len(dataset_val) if dataset_val is not None else 0}, Test: {len(dataset_test)}")
+    print(f"Dataset sizes - Train: {len(dataset_train)}, Validation: {len(dataset_val) if params["n_val"] > 0 else 0}, Test: {len(dataset_test)}")
     loader_generator = torch.Generator().manual_seed(seed)
     loader_options = {
         "batch_size": params["batch_size"],
