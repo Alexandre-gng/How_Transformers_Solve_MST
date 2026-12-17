@@ -2,6 +2,8 @@ import torch
 import torch.nn as nn
 
 from transformer.PrefixLMAttention import PrefixLMAttention
+from encoders.OrdinalPosEnc import OrdinalWeightEmbedding
+from encoders.EdgeStructEnc import EdgeStructureEmbedding
 
 # [0, 9] nodes - <bos> beggining of sequence, <eos> end of sequence, 20 * <wk> edge with a value k, <sep> beginning of the correct output
 alphabet = [ "<pad>", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", 
@@ -30,6 +32,16 @@ class PrefixLMTransformer(nn.Module):
         self.dropout_rate = dropout
 
         self.token_emb = torch.nn.Embedding(vocab_size, d_model)
+        self.ordinal_pos_emb = OrdinalWeightEmbedding(20, d_model)
+        self.edge_structure_emb = EdgeStructureEmbedding(d_model)
+        weight_values_by_token = torch.zeros(vocab_size, dtype=torch.long)
+        for weight in range(1, 21):
+            token_id = alphabet.index(f"<w{weight}>")
+            if token_id < vocab_size:
+                weight_values_by_token[token_id] = weight
+        self.register_buffer(
+            "_weight_values_by_token", weight_values_by_token, persistent=False
+        )
         self.layer_norm = nn.LayerNorm(d_model)
         self.dropout = nn.Dropout(dropout)
 
@@ -65,8 +77,11 @@ class PrefixLMTransformer(nn.Module):
             torch.Tensor: Logits, optionally paired with an intermediate trace.
         """
         # x: (batch_size, seq_len)
-        # Token embedding
-        x = self.token_emb(x)  # (batch_size, seq_len, d_model)
+        token_ids = x
+        x = self.token_emb(token_ids)
+        weights = self._weight_values_by_token[token_ids]
+        x = x + self.ordinal_pos_emb(weights)
+        x = self.edge_structure_emb(token_ids, x, SEP_ID)
         intermediates = None
         if return_intermediates:
             intermediates = {
@@ -80,7 +95,7 @@ class PrefixLMTransformer(nn.Module):
 
         # Apply attention and feedforward layers
         for attn_layer, ffn_layer in zip(self.attention_layers, self.ffn_layers):
-            if return_intermediates:
+            if return_intermediates:  
                 attention_output, attention = attn_layer(
                     x, prefix_len, padding_mask, return_attention=True
                 )
